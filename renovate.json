@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "dependencyDashboard": {
+    "enabled": true
+  },
+  "minimumReleaseAge": "3 days",
+  "labels": ["renovate"],
+  "customManagers": [
+    {
+      "description": "Versions in the Dockerfile, marked with a '# renovate:' comment on the line above",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Dockerfile$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+).*\\nARG [A-Z_]+=(?<currentValue>\\S+)"]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The Caddy builder and runtime stages must stay on the same version",
+      "matchPackageNames": ["caddy"],
+      "groupName": "caddy"
+    },
+    {
+      "description": "ghcr.io doesn't give release dates, so the 3-day wait would never end: look them up on GitHub",
+      "matchPackageNames": ["ghcr.io/sigstore/cosign/cosign"],
+      "overrideDatasource": "github-releases",
+      "overridePackageName": "sigstore/cosign"
+    }
+  ]
+}

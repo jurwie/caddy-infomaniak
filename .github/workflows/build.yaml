@@ -1,0 +1,51 @@
+# Build and test the image. On main it is also published to ghcr.io, with a signature and a parts list.
+# "Run workflow" makes a new build of the same versions, e.g. for security updates in the base image.
+# The signature contains the name of this file: renaming it changes what users have to verify.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, build, publish, test/**, tools/**, .github/workflows/build.yaml]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+
+jobs:
+  # A pull request only builds and tests: it can't publish or sign
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: ./build
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push the image
+      id-token: write # prove to Sigstore which workflow this is
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: ./build caddy-infomaniak:test
+      - name: Log in to the GitHub registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish and sign
+        run: ./publish caddy-infomaniak:test ghcr.io/jurwie/caddy-infomaniak "$GITHUB_RUN_NUMBER"

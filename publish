@@ -1,0 +1,45 @@
+#!/bin/bash
+# Publish the image made by ./build: push it, sign it, and attach a signed parts list (SBOM).
+# Only for GitHub Actions (.github/workflows/build.yaml), after "docker login".
+# Usage: ./publish <local tag> <repository> <revision>
+#
+# Signing is "keyless" (Sigstore): GitHub tells Sigstore which workflow is running, and Sigstore
+# gives out a certificate for it that is valid for a few minutes. So there is no key to keep or lose.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+tag=$1 repo=$2 revision=$3
+: "${ACTIONS_ID_TOKEN_REQUEST_URL:?only works in GitHub Actions, with the permission id-token: write}"
+version=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$tag")
+target=$repo:${version#v}-r$revision
+# Who must have signed it: this workflow, on main
+signer=(--certificate-identity "https://github.com/jurwie/caddy-infomaniak/.github/workflows/build.yaml@refs/heads/main"
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+tool() { docker compose --progress quiet -f tools/compose.yaml run --rm -T --user "$(id -u):$(id -g)" -v "$work:/work" "$@"; }
+cosign() { tool -v "${DOCKER_CONFIG:-$HOME/.docker}:/docker:ro" -e DOCKER_CONFIG=/docker \
+  -e GITHUB_ACTIONS -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN cosign "$@"; }
+
+echo "== Parts list"
+docker save "$tag" -o "$work/image.tar"
+tool syft scan docker-archive:/work/image.tar -q --source-name caddy-infomaniak --source-version "${target##*:}" -o spdx-json=/work/sbom.json
+jq -r '"\(.packages | length) parts"' "$work/sbom.json"
+
+echo "== Push $target"
+docker tag "$tag" "$target"
+docker push -q "$target"
+digest=$(docker inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$target" | grep -F "$repo@sha256:" | tail -n 1)
+digest=${digest#*@}
+[ -n "$digest" ] || { echo "no digest after the push" >&2; exit 1; }
+
+echo "== Sign $digest"
+# A signature is about the digest: exactly these bytes, whatever the tag points to later
+cosign sign --yes "$repo@$digest"
+cosign attest --yes --type spdxjson --predicate /work/sbom.json "$repo@$digest"
+
+echo "== Verify"
+cosign verify "${signer[@]}" "$repo@$digest" >/dev/null
+cosign verify-attestation "${signer[@]}" --type spdxjson "$repo@$digest" >/dev/null
+echo "Published: $target@$digest"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf 'Published and signed:\n```\n%s\n```\n' "$target@$digest" >>"$GITHUB_STEP_SUMMARY"; fi

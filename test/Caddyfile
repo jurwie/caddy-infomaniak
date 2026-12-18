@@ -1,0 +1,11 @@
+# Only for the tests in ./build: one plain site, and one that uses the plugin
+:8080 {
+	respond "it works"
+}
+
+*.example.com {
+	tls {
+		dns infomaniak {env.INFOMANIAK_API_TOKEN}
+	}
+	respond "hello"
+}

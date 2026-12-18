@@ -1,0 +1,38 @@
+#!/bin/bash
+# Build the image and test it. Nothing is published.
+# Usage: ./build [tag]     (default: caddy-infomaniak:test)
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+tag=${1:-caddy-infomaniak:test}
+version=$(awk '$1 == "FROM" {i = $2} END {sub(/.*:/, "", i); print i}' Dockerfile)
+plugin=$(sed -n 's/^ARG INFOMANIAK_VERSION=//p' Dockerfile)
+
+# No build information from Docker itself: it isn't signed. The signature made by ./publish already
+# proves which commit and workflow the image comes from.
+docker build --pull --provenance=false ${GITHUB_SHA:+--label "org.opencontainers.image.revision=$GITHUB_SHA"} -t "$tag" .
+
+echo "== Tests"
+options=(--network none -e INFOMANIAK_API_TOKEN=test -v "$PWD/test/Caddyfile:/etc/caddy/Caddyfile:ro")
+caddy() { docker run --rm "${options[@]}" "$tag" caddy "$@"; }
+
+# Fails too if the two FROM lines have different versions
+got=$(caddy version)
+[[ $got == "v$version "* ]] || { echo "Caddy is $got, expected v$version" >&2; exit 1; }
+echo "ok: Caddy $version"
+
+got=$(caddy list-modules --packages --versions | grep '^dns.providers.infomaniak ') || { echo "the plugin is missing" >&2; exit 1; }
+[[ $got == *" $plugin "* ]] || { echo "the plugin is $got, expected $plugin" >&2; exit 1; }
+echo "ok: Infomaniak plugin $plugin"
+
+out=$(caddy validate --config /etc/caddy/Caddyfile 2>&1) || { echo "$out" >&2; echo "the test Caddyfile isn't valid" >&2; exit 1; }
+echo "ok: a Caddyfile that uses the plugin is valid"
+
+# With the image's own start command
+container=$(docker run -d "${options[@]}" "$tag")
+trap 'docker rm -f -v "$container" >/dev/null' EXIT
+for _ in {1..50}; do
+  got=$(docker exec "$container" wget -qO- http://127.0.0.1:8080 2>/dev/null) && break
+  sleep 0.2
+done
+[ "${got:-}" = "it works" ] || { docker logs "$container" >&2; echo "Caddy doesn't answer" >&2; exit 1; }
+echo "ok: Caddy starts and answers"
