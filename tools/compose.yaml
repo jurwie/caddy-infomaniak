@@ -1,7 +1,7 @@
 # Tools for ./publish: Cosign signs the image, Syft makes the parts list
 services:
   cosign:
-    image: ghcr.io/sigstore/cosign/cosign:v3.1.6
+    image: ghcr.io/sigstore/cosign/cosign:v3.1.7
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
