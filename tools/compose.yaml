@@ -9,7 +9,7 @@ services:
     environment:
       HOME: /tmp
   syft:
-    image: anchore/syft:v1.57.2
+    image: anchore/syft:v1.58.0
     network_mode: none
     read_only: true
     cap_drop: [ALL]
