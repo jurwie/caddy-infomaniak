@@ -1,7 +1,7 @@
 # Keep both FROM lines on the same version: the first one builds Caddy, the second one runs it
 FROM caddy:2.11.9-builder AS builder
 # renovate: datasource=github-tags depName=caddy-dns/infomaniak
-ARG INFOMANIAK_VERSION=v1.0.2
+ARG INFOMANIAK_VERSION=v1.1.0
 RUN xcaddy build --with github.com/caddy-dns/infomaniak@${INFOMANIAK_VERSION}
 
 FROM caddy:2.11.9
